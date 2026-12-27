@@ -339,3 +339,47 @@ The render contract per item: `body`, `done`, `trigger_at`, `created_by`,
 See [`examples/receipt-checklist.html`](examples/receipt-checklist.html) for a
 self-contained, themeable implementation (open it directly in a browser — it
 ships with mock data and marks every spot where a real API call goes).
+
+## 9. 来电与 iPhone 闹钟（可选扩展）
+
+只需要文字提醒时，沿用前八节即可。需要明确指定提醒方式时，用
+[delivery.mjs](examples/delivery.mjs) 的 tick 替换第 5 节的认领逻辑。给第 2 节的表执行一次迁移。
+
+```sql
+ALTER TABLE checklist ADD COLUMN delivery TEXT NOT NULL DEFAULT 'message';
+ALTER TABLE checklist ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
+```
+
+### 从清单设置
+
+```json
+{"body":"叫我起床","at":"07:30","delivery":"call"}
+```
+
+沿用第 3 节解析时间，按用户时区向用户展示具体日期。创建一次性项并在同一事务中调用
+`delivery(db).schedule(id, trigger_at, delivery)`。旧客户端省略方式时默认 message。
+固定日常需要单独派生一次性项。改时间或方式也用 schedule，返回空表示没有可修改的记录。
+完成或取消时递增 revision，清空待投递状态并通知设备重新同步。删除直接移除记录。
+每个账号独立存储并鉴权，示例假定只有一台负责响铃的手机。
+
+### 到点打电话
+
+定时运行 `await delivery(db).tick({message, call})`。两个回调都收到清单行和幂等键。
+message 投递文字，call 按键唯一创建 ringing 来电记录，保存清单正文供接通后开场。
+客户端收到真实来电后向 CallKit 报告，用同一通话 UUID 处理接听、拒接、超时和挂断。
+接听后再启动音频和对话，拒接或未接结束此次呼叫，不因未接反复拨打。
+应用在后台时需要配置 APNs VoIP 推送、PushKit 和对应签名权限。该示例不包含推送凭据、音频服务或电话运营商接口。
+
+回调在服务端持久接收后才 resolve。检查 tick 返回的 rejected 结果，失败回到 0。
+生产环境按第 5 节限制重试窗口，回收超时的 1 时匹配版本和认领时间，投递端按账号和幂等键去重，并在实际发出前复查完成状态和版本。
+
+### 让 iPhone 响铃
+
+1. alarm 初始为 3（等待手机）。iOS 26+ 客户端配置 NSAlarmKitUsageDescription 并请求授权。通过 GET /api/native-alarms 获取 `{alarms: feed()}`。只用成功返回的完整列表对账。
+2. 用账号、id 和 revision 映射到持久 UUID，按 trigger_at 毫秒转 Date，调用 AlarmManager.schedule 的固定时间排程。重同步时复用已有排程，取消已移除的未来闹钟，不打断正在响的闹钟。
+3. 排程成功后 POST /api/native-alarms，携带 id、trigger_at 和 revision。acknowledge 成功返回 200，状态 4 表示手机已排程，服务端跳过。过期回执返回 409，设备取消对应旧版本。网络失败重试确认。权限不足时显示未排程。
+4. 到点仍为 3 时，示例降级为文字，和普通消息一样从 1（处理中）转到 2（已投递）。手机已排程但回执丢失时可能同时收到消息和铃声。离线改期或删除也要等手机同步后才生效。
+
+### 与 NEST 的对应关系
+
+NEST 用 `native:true` 请求系统闹钟，按 id 和 trigger_at 确认。普通定时任务唤醒 AI 后可由回复中的 `[call]` 发起来电。这里为方便独立接入，增加了显式 delivery 和 revision 字段，来电无需模型选择。系统闹钟停止后不会自动接通电话。

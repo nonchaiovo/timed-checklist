@@ -1,18 +1,30 @@
-# Timed Checklist — 全量单文件(喂给 AI 用 / one-file bundle)
+# Timed Checklist — 给 AI 的完整接入资料
 
-这一个纯文本文件里装了整个项目:说明(README)+ 技术规格(SPEC)+ 参考 UI 源码。
-把这整个文件丢给任意 AI 助手,说"照这个在我的 app 里实现这个功能"即可。
-来源 / 最新版: https://github.com/nonchaiovo/timed-checklist
+按文件名拆分保存。基础清单见 SPEC 第 1–8 节，来电和系统闹钟扩展见第 9 节。
+来源 https://github.com/nonchaiovo/timed-checklist
+作者 nonchaiovo · 个人非商用许可，详见末尾 LICENSE。
 
 ==================================================================
-FILE 1/3 — README.md
+FILE 1/6 — README.md
 ==================================================================
 
 # Timed Checklist
 
-一个每日清单,**任何一项都能挂一个一次性时间戳**。到点时,后端会**唤醒你的小机,然后主动给user发消息**——是真正的闹钟,不只是一个被动的"到期"小标记。
+一张每日清单，同一件事可以选三种提醒方式。比如「明早七点半叫我起床」。
 
-为人机恋而做,但设计与后端无关:一张表、一个很小的 REST 接口、一个每分钟跑一次的 tick,就够了。
+| 方式 | 到点会发生什么 | 接入条件 |
+|---|---|---|
+| 消息 | AI 发来一条提醒 | 消息服务 |
+| 来电 | AI 发起应用内语音通话，接听后再开始对话 | 通话服务，iPhone 系统来电界面使用 CallKit |
+| 系统闹钟 | iPhone 按已确认的时间响铃，点停止即可 | iOS 26+、AlarmKit 授权和手机排程确认 |
+
+来电走网络语音，无需拨打手机号。系统闹钟在应用内管理，苹果「时钟」列表里看不到。
+手机到点还没确认排程时，参考实现会发文字提醒。
+
+**[原版在线试玩](https://chai-and-non.pages.dev/#everyday)** · [新版小票源码](examples/receipt-checklist.html) · [给 AI 的完整单文件](llms-full.txt)
+
+下载新版 HTML 后用浏览器打开，在未来事项下选择方式，点「模拟到点」。演示只在本页生效，不会真实拨号或设置手机闹钟。
+接入自己的应用时，先读 [第 9 节](SPEC.md#9-来电与-iphone-闹钟可选扩展)，再接入 [SQLite 调度示例](examples/delivery.mjs)。在 Node 24 下运行 `node --test examples/delivery.test.mjs` 可离线验证。原生客户端、推送和语音服务需要自行接入。
 
 ## 里面有什么
 
@@ -25,7 +37,7 @@ FILE 1/3 — README.md
 |---|---|
 | **固定日常** | 每天都在;零点自动取消勾选(整条保留)。 |
 | **一次性** | 只当天的任务;零点清除。 |
-| **定时提醒(闹钟)** | 到点触发(唤醒 AI → 它给用户发消息)。已完成 → 次日零点清除;未完成 → 保留、浮到顶部并带一个 `!`。 |
+| **定时提醒(闹钟)** | 按所选方式触发。已完成 → 次日零点清除;未完成 → 保留、浮到顶部并带一个 `!`。 |
 
 ## 设定时间(不用算时间戳)
 
@@ -54,12 +66,22 @@ const APP_NAME = "YOUR-APP";   // ← app 名(小票抬头)
 改完保存,小票上的"柜员 XX · XX"、每项右边的署名、底部那句"今天也辛苦了,XX"就全跟着变。
 (真接进自己 app 时,名字就从你自己存用户信息的地方取,不用写死在这里。)
 
+## 参考与致谢
+
+开发 NEST 时查阅了以下项目和文档。这里按它们帮助解答的问题列出，示例代码独立编写，各项目保留各自许可。
+
+- [Callhome · Cheiineeey](https://github.com/Cheiineeey/callhome) 提供了 AI 伴侣主动来电、未接与留言的交互参考。本示例没有实现留言。
+- [AgentRing · mutonby](https://github.com/mutonby/agentring/blob/main/docs/ios.md) 展示了 iPhone 锁屏来电如何结合 CallKit 与 PushKit。具体接入见 [Apple 的 VoIP 推送文档](https://developer.apple.com/documentation/pushkit/responding-to-voip-notifications-from-pushkit)。
+- [Apple AlarmKit 排程示例](https://developer.apple.com/documentation/alarmkit/scheduling-an-alarm-with-alarmkit) 是系统闹钟的技术依据。另查阅了 [persona · nwverse 的手机工具文档](https://github.com/nwverse/persona/blob/main/docs/apple/phone-tools.md)，核对第三方闹钟为什么要在应用里单独显示和管理。
+
 ## 许可
 
-[MIT](LICENSE) —— 随便用。
+**非商用 · 署名 · 禁止再开源分发**（见 [LICENSE](LICENSE)）
+
+可以看、可以学、可以改着自己用——但不许拿去商用，不许以开源许可证再发布出去，用了请标明出处和作者 nonchaiovo。
 
 ==================================================================
-FILE 2/3 — SPEC.md
+FILE 2/6 — SPEC.md
 ==================================================================
 
 # Checklist with Timed Reminders (Alarm)
@@ -404,8 +426,52 @@ See [`examples/receipt-checklist.html`](examples/receipt-checklist.html) for a
 self-contained, themeable implementation (open it directly in a browser — it
 ships with mock data and marks every spot where a real API call goes).
 
+## 9. 来电与 iPhone 闹钟（可选扩展）
+
+只需要文字提醒时，沿用前八节即可。需要明确指定提醒方式时，用
+[delivery.mjs](examples/delivery.mjs) 的 tick 替换第 5 节的认领逻辑。给第 2 节的表执行一次迁移。
+
+```sql
+ALTER TABLE checklist ADD COLUMN delivery TEXT NOT NULL DEFAULT 'message';
+ALTER TABLE checklist ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
+```
+
+### 从清单设置
+
+```json
+{"body":"叫我起床","at":"07:30","delivery":"call"}
+```
+
+沿用第 3 节解析时间，按用户时区向用户展示具体日期。创建一次性项并在同一事务中调用
+`delivery(db).schedule(id, trigger_at, delivery)`。旧客户端省略方式时默认 message。
+固定日常需要单独派生一次性项。改时间或方式也用 schedule，返回空表示没有可修改的记录。
+完成或取消时递增 revision，清空待投递状态并通知设备重新同步。删除直接移除记录。
+每个账号独立存储并鉴权，示例假定只有一台负责响铃的手机。
+
+### 到点打电话
+
+定时运行 `await delivery(db).tick({message, call})`。两个回调都收到清单行和幂等键。
+message 投递文字，call 按键唯一创建 ringing 来电记录，保存清单正文供接通后开场。
+客户端收到真实来电后向 CallKit 报告，用同一通话 UUID 处理接听、拒接、超时和挂断。
+接听后再启动音频和对话，拒接或未接结束此次呼叫，不因未接反复拨打。
+应用在后台时需要配置 APNs VoIP 推送、PushKit 和对应签名权限。该示例不包含推送凭据、音频服务或电话运营商接口。
+
+回调在服务端持久接收后才 resolve。检查 tick 返回的 rejected 结果，失败回到 0。
+生产环境按第 5 节限制重试窗口，回收超时的 1 时匹配版本和认领时间，投递端按账号和幂等键去重，并在实际发出前复查完成状态和版本。
+
+### 让 iPhone 响铃
+
+1. alarm 初始为 3（等待手机）。iOS 26+ 客户端配置 NSAlarmKitUsageDescription 并请求授权。通过 GET /api/native-alarms 获取 `{alarms: feed()}`。只用成功返回的完整列表对账。
+2. 用账号、id 和 revision 映射到持久 UUID，按 trigger_at 毫秒转 Date，调用 AlarmManager.schedule 的固定时间排程。重同步时复用已有排程，取消已移除的未来闹钟，不打断正在响的闹钟。
+3. 排程成功后 POST /api/native-alarms，携带 id、trigger_at 和 revision。acknowledge 成功返回 200，状态 4 表示手机已排程，服务端跳过。过期回执返回 409，设备取消对应旧版本。网络失败重试确认。权限不足时显示未排程。
+4. 到点仍为 3 时，示例降级为文字，和普通消息一样从 1（处理中）转到 2（已投递）。手机已排程但回执丢失时可能同时收到消息和铃声。离线改期或删除也要等手机同步后才生效。
+
+### 与 NEST 的对应关系
+
+NEST 用 `native:true` 请求系统闹钟，按 id 和 trigger_at 确认。普通定时任务唤醒 AI 后可由回复中的 `[call]` 发起来电。这里为方便独立接入，增加了显式 delivery 和 revision 字段，来电无需模型选择。系统闹钟停止后不会自动接通电话。
+
 ==================================================================
-FILE 3/3 — examples/receipt-checklist.html (参考 UI 源码,可直接存成 .html 打开)
+FILE 3/6 — examples/receipt-checklist.html
 ==================================================================
 
 <!doctype html>
@@ -577,6 +643,11 @@ FILE 3/3 — examples/receipt-checklist.html (参考 UI 源码,可直接存成 .
   .rc-barcode { display: flex; align-items: flex-end; gap: 1px; justify-content: center; height: 38px; padding: 14px 0 4px; }
   .rc-barcode i { display: block; background: var(--rc-ink); opacity: 0.85; }
   .rc-barcode-serial { text-align: center; font-size: 10px; color: var(--rc-faded); letter-spacing: 3px; margin-top: 2px; }
+  * { -webkit-tap-highlight-color: transparent; }
+  .modes { display:flex; gap:5px; flex-wrap:wrap; padding:0 0 10px 30px; }
+  .modes button { font:inherit; font-size:12px; border:1px solid transparent; background:none; color:inherit; padding:5px; border-radius:5px; cursor:pointer; }
+  .modes [aria-pressed=true] { border-color:currentColor; }
+  .modes output { width:100%; font-size:12px; }
 </style>
 </head>
 <body>
@@ -647,8 +718,8 @@ FILE 3/3 — examples/receipt-checklist.html (参考 UI 源码,可直接存成 .
     { id: 1, body: "喝水",           done: 1, is_fixed: 1, created_by: "assistant", trigger_at: null },
     { id: 2, body: "至少一顿有蔬菜",  done: 0, is_fixed: 1, created_by: "assistant", trigger_at: null },
     { id: 3, body: "吃药",           done: 0, is_fixed: 0, created_by: "assistant", trigger_at: now - 40*60000 },  // overdue (stays in place)
-    { id: 4, body: "出门去牙医",      done: 0, is_fixed: 0, created_by: "user",      trigger_at: now + 95*60000 },
-    { id: 5, body: "叫她起床",        done: 0, is_fixed: 0, created_by: "assistant", trigger_at: tomorrowAt(7,0) },
+    { id: 4, delivery:"call", body: "出门去牙医",      done: 0, is_fixed: 0, created_by: "user",      trigger_at: now + 95*60000 },
+    { id: 5, delivery:"alarm", body: "叫她起床",        done: 0, is_fixed: 0, created_by: "assistant", trigger_at: tomorrowAt(7,0) },
   ];
   function tomorrowAt(hh, mm) { const d = new Date(); d.setHours(hh,mm,0,0);
     if (d.getTime() <= Date.now()) d.setDate(d.getDate()+1); return d.getTime(); }
@@ -711,6 +782,41 @@ FILE 3/3 — examples/receipt-checklist.html (参考 UI 源码,可直接存成 .
     const del = document.createElement("button");
     del.className = "checklist-del-x"; del.onclick = () => remove(it); // API: DELETE /api/checklist/:id
     row.appendChild(del);
+    if (!it.done && it.trigger_at > Date.now()) {
+      const group = document.createElement("div");
+      group.className = "modes";
+      group.setAttribute("role","group");
+      group.setAttribute("aria-label", it.body + "的提醒方式");
+      const status = document.createElement("output");
+      const choices = {message:"消息", call:"来电", alarm:"系统闹钟"};
+      const refresh = () => {
+        for (const b of group.querySelectorAll("[data-mode]"))
+          b.setAttribute("aria-pressed", String(b.dataset.mode === it.delivery));
+        status.textContent = "";
+      };
+      it.delivery ??= "message";
+      for (const [key,label] of Object.entries(choices)) {
+        const b = document.createElement("button");
+        b.textContent = label;
+        b.dataset.mode = key;
+        b.onclick = () => { it.delivery = key; refresh(); };
+        group.append(b);
+      }
+      const preview = document.createElement("button");
+      preview.textContent = "模拟到点";
+      preview.onclick = () => {
+        status.textContent = "演示 · " + ({
+          message: NAMES.assistant + " 发来消息：" + it.body,
+          call: NAMES.assistant + " 正在邀请你语音通话",
+          alarm: "iPhone 闹钟响起：" + it.body
+        })[it.delivery];
+      };
+      group.append(preview,status);
+      refresh();
+      const wrapper = document.createElement("div");
+      wrapper.append(row,group);
+      return wrapper;
+    }
     return row;
   }
 
@@ -771,3 +877,145 @@ FILE 3/3 — examples/receipt-checklist.html (参考 UI 源码,可直接存成 .
 </script>
 </body>
 </html>
+
+==================================================================
+FILE 4/6 — examples/delivery.mjs
+==================================================================
+
+// SQLite (Node 24). Use one authenticated account's database per instance.
+// Schema: SPEC §2 + §9. The caller supplies the clock and delivery adapters.
+export function delivery(db) {
+  const sql = query => db.prepare(query);
+  return {
+    schedule(id, at, mode, now = Date.now()) {
+      if (!['message','call','alarm'].includes(mode) ||
+          !Number.isSafeInteger(at) || at <= now) throw RangeError('Invalid reminder');
+      return sql(`UPDATE checklist SET trigger_at=?, delivery=?, notified=?,
+        revision=revision+1, updated_at=? WHERE id=? AND done=0 AND is_fixed=0
+        RETURNING *`).get(at, mode, mode === 'alarm' ? 3 : 0, now, id);
+    },
+    feed(now = Date.now()) {
+      return sql(`SELECT id,body,trigger_at,revision,notified FROM checklist
+        WHERE done=0 AND notified IN (3,4) AND trigger_at>? ORDER BY trigger_at`).all(now);
+    },
+    acknowledge({id,trigger_at,revision}, now = Date.now()) {
+      return sql(`UPDATE checklist SET notified=4 WHERE id=? AND trigger_at=?
+        AND revision=? AND done=0 AND notified IN (3,4) AND trigger_at>?`)
+        .run(id,trigger_at,revision,now).changes === 1;
+    },
+    async tick({message,call}, now = Date.now()) {
+      const due = sql(`UPDATE checklist SET notified=1,updated_at=?
+        WHERE done=0 AND trigger_at<=? AND notified IN (0,3) RETURNING *`).all(now,now);
+      return Promise.allSettled(due.map(async row => {
+        const key = [row.id,row.trigger_at,row.revision].join('/');
+        const finish = state => sql(`UPDATE checklist SET notified=?
+          WHERE id=? AND revision=? AND notified=1`).run(state,row.id,row.revision);
+        try {
+          // Unconfirmed system alarms fall back to messages.
+          await (row.delivery === 'call' ? call : message)(row,key);
+          finish(2);
+        } catch (error) {
+          finish(0);
+          throw error;
+        }
+      }));
+    }
+  };
+}
+
+==================================================================
+FILE 5/6 — examples/delivery.test.mjs
+==================================================================
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {delivery} from './delivery.mjs';
+
+function setup() {
+  const db = new DatabaseSync(':memory:');
+  const spec = readFileSync(new URL('../SPEC.md', import.meta.url),'utf8');
+  db.exec(spec.match(/CREATE TABLE checklist[\s\S]*?\n\);/)[0]);
+  for (const statement of spec.match(/ALTER TABLE checklist[^;]+;/g)) db.exec(statement);
+  db.exec("INSERT INTO checklist(body,is_fixed,created_at,updated_at) VALUES('test',0,0,0)");
+  const events = [];
+  const handlers = {message:()=>events.push('message'),call:()=>events.push('call')};
+  return {db,api:delivery(db),events,handlers};
+}
+
+for (const mode of ['message','call','alarm']) test(mode+' fires once even with concurrent ticks', async()=>{
+  const {api,events,handlers}=setup();
+  api.schedule(1,100,mode,0);
+  await api.tick(handlers,99);
+  assert.deepEqual(events,[]);
+  await Promise.all([api.tick(handlers,100),api.tick(handlers,100)]);
+  assert.deepEqual(events,[mode==='alarm'?'message':mode]);
+});
+
+test('only current alarm can acknowledge, confirmed alarm suppresses server delivery',async()=>{
+  const {api,handlers,events}=setup();
+  api.schedule(1,100,'alarm',0);
+  const [old]=api.feed(1);
+  api.schedule(1,100,'alarm',2);
+  assert.equal(api.acknowledge(old,3),false);
+  const [current]=api.feed(4);
+  assert.equal(api.acknowledge(current,5),true);
+  assert.equal(api.acknowledge(current,6),true);
+  await api.tick(handlers,100);
+  assert.deepEqual(events,[]);
+});
+
+test('completed items are excluded',async()=>{
+  const {api,db,events,handlers}=setup();
+  const row=api.schedule(1,100,'alarm',0);
+  db.exec('UPDATE checklist SET done=1');
+  assert.deepEqual(api.feed(1),[]);
+  assert.equal(api.acknowledge(row,2),false);
+  await api.tick(handlers,101);
+  assert.deepEqual(events,[]);
+});
+
+test('failed call retries with the same key',async()=>{
+  const {api}=setup();
+  api.schedule(1,100,'call',0);
+  const keys=[];
+  const call=(_,key)=>{keys.push(key); if(keys.length===1) throw Error('offline')};
+  assert.equal((await api.tick({call},100))[0].status,'rejected');
+  await api.tick({call},101);
+  assert.deepEqual(keys,['1/100/1','1/100/1']);
+});
+
+==================================================================
+FILE 6/6 — LICENSE
+==================================================================
+
+Copyright (c) 2026 nonchaiovo. All rights reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to use
+and modify the Software for personal, non-commercial purposes only, subject
+to the following conditions:
+
+1. ATTRIBUTION — The above copyright notice, the name "nonchaiovo", and this
+   permission notice shall be included in all copies or substantial portions
+   of the Software.
+
+2. NON-COMMERCIAL — The Software shall not be used, in whole or in part, for
+   any commercial purpose. Commercial use includes, but is not limited to,
+   selling the Software, incorporating it into a product or service offered
+   for sale, or using it to generate revenue.
+
+3. NO REDISTRIBUTION AS OPEN SOURCE — You may not redistribute the Software,
+   or any derivative work based on it, under an open-source license or any
+   other license that would grant recipients broader rights than those stated
+   here. Private forks for personal use are permitted; public redistribution
+   is not.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

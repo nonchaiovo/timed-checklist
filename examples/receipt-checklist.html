@@ -167,6 +167,11 @@
   .rc-barcode { display: flex; align-items: flex-end; gap: 1px; justify-content: center; height: 38px; padding: 14px 0 4px; }
   .rc-barcode i { display: block; background: var(--rc-ink); opacity: 0.85; }
   .rc-barcode-serial { text-align: center; font-size: 10px; color: var(--rc-faded); letter-spacing: 3px; margin-top: 2px; }
+  * { -webkit-tap-highlight-color: transparent; }
+  .modes { display:flex; gap:5px; flex-wrap:wrap; padding:0 0 10px 30px; }
+  .modes button { font:inherit; font-size:12px; border:1px solid transparent; background:none; color:inherit; padding:5px; border-radius:5px; cursor:pointer; }
+  .modes [aria-pressed=true] { border-color:currentColor; }
+  .modes output { width:100%; font-size:12px; }
 </style>
 </head>
 <body>
@@ -237,8 +242,8 @@
     { id: 1, body: "喝水",           done: 1, is_fixed: 1, created_by: "assistant", trigger_at: null },
     { id: 2, body: "至少一顿有蔬菜",  done: 0, is_fixed: 1, created_by: "assistant", trigger_at: null },
     { id: 3, body: "吃药",           done: 0, is_fixed: 0, created_by: "assistant", trigger_at: now - 40*60000 },  // overdue (stays in place)
-    { id: 4, body: "出门去牙医",      done: 0, is_fixed: 0, created_by: "user",      trigger_at: now + 95*60000 },
-    { id: 5, body: "叫她起床",        done: 0, is_fixed: 0, created_by: "assistant", trigger_at: tomorrowAt(7,0) },
+    { id: 4, delivery:"call", body: "出门去牙医",      done: 0, is_fixed: 0, created_by: "user",      trigger_at: now + 95*60000 },
+    { id: 5, delivery:"alarm", body: "叫她起床",        done: 0, is_fixed: 0, created_by: "assistant", trigger_at: tomorrowAt(7,0) },
   ];
   function tomorrowAt(hh, mm) { const d = new Date(); d.setHours(hh,mm,0,0);
     if (d.getTime() <= Date.now()) d.setDate(d.getDate()+1); return d.getTime(); }
@@ -301,6 +306,41 @@
     const del = document.createElement("button");
     del.className = "checklist-del-x"; del.onclick = () => remove(it); // API: DELETE /api/checklist/:id
     row.appendChild(del);
+    if (!it.done && it.trigger_at > Date.now()) {
+      const group = document.createElement("div");
+      group.className = "modes";
+      group.setAttribute("role","group");
+      group.setAttribute("aria-label", it.body + "的提醒方式");
+      const status = document.createElement("output");
+      const choices = {message:"消息", call:"来电", alarm:"系统闹钟"};
+      const refresh = () => {
+        for (const b of group.querySelectorAll("[data-mode]"))
+          b.setAttribute("aria-pressed", String(b.dataset.mode === it.delivery));
+        status.textContent = "";
+      };
+      it.delivery ??= "message";
+      for (const [key,label] of Object.entries(choices)) {
+        const b = document.createElement("button");
+        b.textContent = label;
+        b.dataset.mode = key;
+        b.onclick = () => { it.delivery = key; refresh(); };
+        group.append(b);
+      }
+      const preview = document.createElement("button");
+      preview.textContent = "模拟到点";
+      preview.onclick = () => {
+        status.textContent = "演示 · " + ({
+          message: NAMES.assistant + " 发来消息：" + it.body,
+          call: NAMES.assistant + " 正在邀请你语音通话",
+          alarm: "iPhone 闹钟响起：" + it.body
+        })[it.delivery];
+      };
+      group.append(preview,status);
+      refresh();
+      const wrapper = document.createElement("div");
+      wrapper.append(row,group);
+      return wrapper;
+    }
     return row;
   }
 
